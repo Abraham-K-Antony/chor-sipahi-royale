@@ -32,7 +32,7 @@ import {
   submitEscapeGuess,
   updateSettings,
 } from './game/engine';
-import { ClientNetwork, HostNetwork } from './game/network';
+import { ClientNetwork, HostConnectionStatus, HostNetwork } from './game/network';
 import { ALL_ROLE_LIST } from './game/roles';
 import { sound } from './game/sound';
 import { GameMode, PublicGameState, RoomSettings } from './game/types';
@@ -45,11 +45,12 @@ import { ScoreboardView } from './components/ScoreboardView';
 type Screen = 'home' | 'create' | 'join' | 'game';
 
 function getOrCreatePlayerId(): string {
+  // Use sessionStorage so opening two tabs on the same browser gives each tab its own player ID!
   try {
-    const existing = localStorage.getItem('cs_player_id');
+    const existing = sessionStorage.getItem('cs_player_id');
     if (existing) return existing;
     const id = `p_${Math.random().toString(36).slice(2, 10)}`;
-    localStorage.setItem('cs_player_id', id);
+    sessionStorage.setItem('cs_player_id', id);
     return id;
   } catch {
     return `p_${Math.random().toString(36).slice(2, 10)}`;
@@ -87,6 +88,7 @@ export default function App() {
   // Projected public state rendered for BOTH host and guest!
   const [viewState, setViewState] = useState<PublicGameState | null>(null);
   const [isHost, setIsHost] = useState(false);
+  const [hostStatus, setHostStatus] = useState<HostConnectionStatus>('connecting');
   const myPlayerIdRef = useRef<string>(getOrCreatePlayerId());
 
   const hostNetRef = useRef<HostNetwork | null>(null);
@@ -215,17 +217,21 @@ export default function App() {
     sound.playClick();
 
     if (mode === 'online') {
+      setHostStatus('connecting');
       const net = new HostNetwork(initial.roomCode);
-      net.onClientMessage = (msg, conn) => {
+      net.onStatusChange = (status) => {
+        setHostStatus(status);
+      };
+      net.onClientMessage = (msg, reply) => {
         if (msg.type === 'JOIN') {
           const st = hostStateRef.current;
           if (!st) return;
           if (st.phase !== 'lobby' && !st.players.some((p) => p.id === msg.playerId)) {
-            conn.send({ type: 'ERROR', message: 'Round already started! Wait for the next match.' });
+            reply({ type: 'ERROR', message: 'Round already started! Wait for the next match.' });
             return;
           }
           if (st.players.length >= 10 && !st.players.some((p) => p.id === msg.playerId)) {
-            conn.send({ type: 'ERROR', message: 'This room is full (max 10 players).' });
+            reply({ type: 'ERROR', message: 'This room is full (max 10 players).' });
             return;
           }
           commitHostState((prev) =>
@@ -717,6 +723,7 @@ export default function App() {
               state={viewState}
               myPlayerId={myPlayerIdRef.current}
               isHost={isHost}
+              hostStatus={hostStatus}
               onAddBot={onAddBot}
               onAddLocalPlayer={onAddLocalPlayer}
               onRemovePlayer={onRemovePlayer}

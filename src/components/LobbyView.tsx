@@ -14,6 +14,7 @@ import {
   Flame,
   Shield,
 } from 'lucide-react';
+import { HostConnectionStatus } from '../game/network';
 import { EXTRA_ROLE_ORDER, ROLES, RoleId } from '../game/roles';
 import {
   EscapeStealMode,
@@ -28,6 +29,7 @@ interface LobbyViewProps {
   state: PublicGameState;
   myPlayerId: string;
   isHost: boolean;
+  hostStatus?: HostConnectionStatus;
   onAddBot: () => void;
   onAddLocalPlayer: (name: string) => void;
   onRemovePlayer: (playerId: string) => void;
@@ -41,6 +43,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   state,
   myPlayerId,
   isHost,
+  hostStatus = 'online',
   onAddBot,
   onAddLocalPlayer,
   onRemovePlayer,
@@ -192,8 +195,38 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               title="Click to copy room code"
             >
               <div className="text-left">
-                <div className="text-[10px] font-bold uppercase tracking-widest text-amber-200/80">
-                  Room Code
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-amber-200/80">
+                    Room Code
+                  </span>
+                  {isHost && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                        hostStatus === 'online'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : hostStatus === 'error'
+                            ? 'bg-red-500/20 text-red-300'
+                            : 'bg-amber-500/20 text-amber-200'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          hostStatus === 'online'
+                            ? 'bg-emerald-400'
+                            : hostStatus === 'error'
+                              ? 'bg-red-400'
+                              : 'bg-amber-300 animate-pulse'
+                        }`}
+                      />
+                      {hostStatus === 'online'
+                        ? 'Online'
+                        : hostStatus === 'error'
+                          ? 'Offline'
+                          : hostStatus === 'reconnecting'
+                            ? 'Retrying'
+                            : 'Connecting'}
+                    </span>
+                  )}
                 </div>
                 <div className="font-mono text-2xl font-bold tracking-[0.2em] text-amber-300">
                   {state.roomCode}
