@@ -1,0 +1,113 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #070815;
+    color: #f1f5f9;
+    font-family: 'Poppins', 'Noto Sans Devanagari', system-ui, sans-serif;
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+}
+
+/* Starfield backdrop matching the midnight-arcade aesthetic */
+.starfield {
+  background-color: #070815;
+  background-image:
+    radial-gradient(ellipse at 50% -10%, rgba(99, 102, 241, 0.16), transparent 55%),
+    radial-gradient(ellipse at 85% 90%, rgba(236, 72, 153, 0.10), transparent 50%),
+    radial-gradient(ellipse at 12% 80%, rgba(16, 185, 129, 0.08), transparent 48%),
+    radial-gradient(1.5px 1.5px at 14% 18%, rgba(255, 255, 255, 0.35), transparent),
+    radial-gradient(2px 2px at 28% 8%, rgba(255, 255, 255, 0.25), transparent),
+    radial-gradient(1.5px 1.5px at 72% 14%, rgba(255, 255, 255, 0.32), transparent),
+    radial-gradient(2px 2px at 88% 26%, rgba(255, 255, 255, 0.22), transparent),
+    radial-gradient(1.5px 1.5px at 8% 55%, rgba(255, 255, 255, 0.28), transparent),
+    radial-gradient(2px 2px at 46% 36%, rgba(255, 255, 255, 0.18), transparent),
+    radial-gradient(1.5px 1.5px at 93% 62%, rgba(255, 255, 255, 0.30), transparent),
+    radial-gradient(1.5px 1.5px at 36% 74%, rgba(255, 255, 255, 0.22), transparent),
+    radial-gradient(2px 2px at 66% 82%, rgba(255, 255, 255, 0.24), transparent),
+    radial-gradient(1.5px 1.5px at 18% 92%, rgba(255, 255, 255, 0.26), transparent);
+}
+
+/* 3D card flip utilities */
+.perspective-1000 {
+  perspective: 1100px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}
+
+.card-flip-transition {
+  transition: transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Custom gold title shadow like chorsipahi.com */
+.hero-title {
+  color: #facc15;
+  text-shadow:
+    0 3px 0 #b45309,
+    0 6px 18px rgba(250, 204, 21, 0.32),
+    0 12px 34px rgba(0, 0, 0, 0.65);
+  letter-spacing: 0.03em;
+}
+
+/* Action card corner orbs */
+.action-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.action-card:hover {
+  transform: translateY(-2px) scale(1.01);
+}
+
+.action-card:active {
+  transform: translateY(0) scale(0.985);
+}
+
+/* Sleek scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.4);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+/* Subtle paper grain pattern layered OVER rich crimson gradient on card backs */
+.chit-pattern {
+  background-color: #991b1b;
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 255, 255, 0.04) 0px,
+      rgba(255, 255, 255, 0.04) 2px,
+      transparent 2px,
+      transparent 8px
+    ),
+    linear-gradient(180deg, #dc2626 0%, #991b1b 55%, #5c0b16 100%);
+}
