@@ -1,5 +1,6 @@
-import { BOT_BLUFF_LINES, BOT_NAMES } from './avatars';
-import { ROLES, RoleId } from './roles';
+import { BOT_BLUFF_LINES, BOT_NAMES } from './avatars.js';
+import { ROLES } from './roles.js';
+import type { RoleId } from './roles.js';
 import {
   buildActiveDeck,
   calculateRoundOutcome,
@@ -9,10 +10,10 @@ import {
   isThiefRole,
   resolveEscapeTarget,
   shuffle,
-} from './rules';
-import {
+} from './rules.js';
+import { DEFAULT_SETTINGS } from './types.js';
+import type {
   ChatMessage,
-  DEFAULT_SETTINGS,
   EscapeAttempt,
   GameMode,
   GamePhase,
@@ -22,7 +23,7 @@ import {
   RoundHistoryEntry,
   RoundOutcome,
   RoundPowerInfo,
-} from './types';
+} from './types.js';
 
 function makeId(prefix = 'id'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;

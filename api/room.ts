@@ -1,7 +1,7 @@
 declare const process: { env: Record<string, string | undefined> };
 
+import type { InternalGameState } from '../src/game/engine.js';
 import {
-  InternalGameState,
   accusePlayer,
   addBot,
   addChatMessage,
@@ -18,9 +18,9 @@ import {
   startNewRound,
   submitEscapeGuess,
   updateSettings,
-} from '../src/game/engine';
-import { generateRoomCode } from '../src/game/rules';
-import type { RoomSettings } from '../src/game/types';
+} from '../src/game/engine.js';
+import { generateRoomCode } from '../src/game/rules.js';
+import type { RoomSettings } from '../src/game/types.js';
 
 const ROOM_TTL_SECONDS = 6 * 60 * 60; // 6 hours
 

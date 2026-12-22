@@ -1,4 +1,4 @@
-import { RoleId } from './roles';
+import type { RoleId } from './roles.js';
 
 export type GameMode = 'online' | 'passplay';
 

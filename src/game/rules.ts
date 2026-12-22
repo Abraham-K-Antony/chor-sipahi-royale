@@ -1,10 +1,11 @@
-import { ROLES, RoleId, getRecommendedDeck, sortRolesByPoints } from './roles';
-import {
+import { ROLES, getRecommendedDeck, sortRolesByPoints } from './roles.js';
+import type { RoleId } from './roles.js';
+import type {
   EscapeAttempt,
   Player,
   RoomSettings,
   RoundOutcome,
-} from './types';
+} from './types.js';
 
 /** Fisher–Yates shuffle */
 export function shuffle<T>(items: T[]): T[] {
