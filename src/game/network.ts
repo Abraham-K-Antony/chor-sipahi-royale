@@ -22,20 +22,7 @@ const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
-    { urls: 'stun:global.stun.twilio.com:3478' },
-    { urls: 'stun:openrelay.metered.ca:80' },
-    {
-      urls: 'turn:openrelay.metered.ca:80',
-      username: 'openrelayproject',
-      credential: 'openrelayproject',
-    },
-    {
-      urls: 'turn:openrelay.metered.ca:443',
-      username: 'openrelayproject',
-      credential: 'openrelayproject',
-    },
     {
       urls: 'turn:openrelay.metered.ca:443?transport=tcp',
       username: 'openrelayproject',
@@ -47,8 +34,86 @@ const RTC_CONFIG: RTCConfiguration = {
       credential: 'openrelayproject',
     },
   ],
-  iceCandidatePoolSize: 6,
+  iceCandidatePoolSize: 2,
 };
+
+/** Detect whether the Vercel HTTPS room backend (/api/room + Upstash Redis) is enabled */
+export async function checkServerRoomBackend(): Promise<boolean> {
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3000);
+    const res = await fetch('/api/room?health=1', {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+    if (!res.ok) return false;
+    const data = (await res.json()) as { configured?: boolean };
+    return Boolean(data.configured);
+  } catch {
+    return false;
+  }
+}
+
+export async function apiCreateRoom(player: {
+  playerId: string;
+  name: string;
+  avatarId: number;
+}): Promise<{ code: string; state: PublicGameState }> {
+  const res = await fetch('/api/room', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'CREATE', ...player }),
+  });
+  const data = (await res.json()) as {
+    ok?: boolean;
+    code?: string;
+    state?: PublicGameState;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.code || !data.state) {
+    throw new Error(data.error || 'Could not create online room.');
+  }
+  return { code: data.code, state: data.state };
+}
+
+export async function apiRoomAction(
+  payload: Record<string, unknown>
+): Promise<PublicGameState> {
+  const res = await fetch('/api/room', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json()) as {
+    ok?: boolean;
+    state?: PublicGameState;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.state) {
+    throw new Error(data.error || 'Action failed.');
+  }
+  return data.state;
+}
+
+export async function apiFetchRoom(
+  code: string,
+  playerId: string
+): Promise<PublicGameState> {
+  const res = await fetch(
+    `/api/room?code=${encodeURIComponent(code.toUpperCase())}&playerId=${encodeURIComponent(playerId)}`,
+    { cache: 'no-store' }
+  );
+  const data = (await res.json()) as {
+    ok?: boolean;
+    state?: PublicGameState;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.state) {
+    throw new Error(data.error || `Room "${code}" not found.`);
+  }
+  return data.state;
+}
 
 type BroadcastEnvelope =
   | { dir: 'c2h'; fromPlayerId: string; payload: ClientToHostMessage }
@@ -418,20 +483,27 @@ export class ClientNetwork {
     });
     this.conn = conn;
 
-    const retryTimer = this.addTimer(() => {
+    const timeoutTimer = this.addTimer(() => {
       if (this.destroyed || this.settled || conn.open) return;
-      if (attempt < 2) {
-        // Automatic 2nd attempt with fresh DataChannel
-        this.openDataChannel(attempt + 1);
-      } else {
-        this.failOnce(
-          `Timed out connecting to room "${this.roomCode}". Make sure the host's lobby shows "Online" and neither device is blocking WebRTC (VPN / strict Wi-Fi).`
-        );
-      }
-    }, 7500);
+      this.failOnce(
+        `Timed out connecting to room "${this.roomCode}". Peer-to-peer WebRTC was blocked or took too long on this network. Connect free Upstash Redis in Vercel for guaranteed HTTPS multiplayer!`
+      );
+    }, 20000);
+
+    // Watch ICE connection state directly so we only retry when truly failed (never mid-handshake!)
+    const pc = conn.peerConnection;
+    if (pc) {
+      pc.addEventListener('iceconnectionstatechange', () => {
+        if (this.destroyed || this.settled || conn.open) return;
+        if (pc.iceConnectionState === 'failed' && attempt < 2) {
+          window.clearTimeout(timeoutTimer);
+          this.openDataChannel(attempt + 1);
+        }
+      });
+    }
 
     conn.on('open', () => {
-      window.clearTimeout(retryTimer);
+      window.clearTimeout(timeoutTimer);
       if (this.destroyed || this.settled) return;
       this.settled = true;
       this.transport = 'webrtc';
@@ -450,14 +522,14 @@ export class ClientNetwork {
     });
 
     conn.on('close', () => {
-      window.clearTimeout(retryTimer);
+      window.clearTimeout(timeoutTimer);
       if (this.transport === 'webrtc' && !this.destroyed) {
         this.onClose?.();
       }
     });
 
     conn.on('error', () => {
-      window.clearTimeout(retryTimer);
+      window.clearTimeout(timeoutTimer);
       if (this.destroyed) return;
       if (!this.settled && attempt < 2) {
         this.openDataChannel(attempt + 1);

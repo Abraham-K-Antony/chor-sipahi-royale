@@ -32,7 +32,15 @@ import {
   submitEscapeGuess,
   updateSettings,
 } from './game/engine';
-import { ClientNetwork, HostConnectionStatus, HostNetwork } from './game/network';
+import {
+  ClientNetwork,
+  HostConnectionStatus,
+  HostNetwork,
+  apiCreateRoom,
+  apiFetchRoom,
+  apiRoomAction,
+  checkServerRoomBackend,
+} from './game/network';
 import { ALL_ROLE_LIST } from './game/roles';
 import { sound } from './game/sound';
 import { GameMode, PublicGameState, RoomSettings } from './game/types';
@@ -93,6 +101,9 @@ export default function App() {
 
   const hostNetRef = useRef<HostNetwork | null>(null);
   const clientNetRef = useRef<ClientNetwork | null>(null);
+  const serverModeRef = useRef(false);
+  const serverRoomCodeRef = useRef<string | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
   const lastSoundKeyRef = useRef<string>('');
 
   // Auto-detect ?room=XXXX invite links on load
@@ -129,12 +140,49 @@ export default function App() {
     });
   }, []);
 
-  // Cleanup network sockets
+  // Cleanup network sockets & HTTP polling
   const teardownNetwork = useCallback(() => {
     hostNetRef.current?.destroy();
     hostNetRef.current = null;
     clientNetRef.current?.destroy();
     clientNetRef.current = null;
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    serverModeRef.current = false;
+    serverRoomCodeRef.current = null;
+  }, []);
+
+  const startServerPolling = useCallback((code: string) => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+    }
+    pollTimerRef.current = window.setInterval(async () => {
+      if (!serverModeRef.current || !serverRoomCodeRef.current) return;
+      try {
+        const latest = await apiFetchRoom(code, myPlayerIdRef.current);
+        setViewState(latest);
+        if (isHost) setHostStatus('online');
+      } catch {
+        // Ignore transient single poll hiccups
+      }
+    }, 950);
+  }, [isHost]);
+
+  const sendServerAction = useCallback(async (payload: Record<string, unknown>) => {
+    const code = serverRoomCodeRef.current;
+    if (!code) return;
+    try {
+      const next = await apiRoomAction({
+        ...payload,
+        code,
+        playerId: payload.playerId ?? myPlayerIdRef.current,
+      });
+      setViewState(next);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Action failed.');
+    }
   }, []);
 
   useEffect(() => {
@@ -199,11 +247,42 @@ export default function App() {
 
   // --- Room Entry Actions ---
 
-  const handleStartHostRoom = (mode: GameMode) => {
+  const handleStartHostRoom = async (mode: GameMode) => {
     const cleanName = playerName.trim() || 'Player 1';
     saveProfile(cleanName, avatarId);
     setErrorMsg(null);
     teardownNetwork();
+
+    if (mode === 'online') {
+      setConnecting(true);
+      const useServer = await checkServerRoomBackend();
+      if (useServer) {
+        try {
+          const created = await apiCreateRoom({
+            playerId: myPlayerIdRef.current,
+            name: cleanName,
+            avatarId,
+          });
+          setConnecting(false);
+          serverModeRef.current = true;
+          serverRoomCodeRef.current = created.code;
+          setIsHost(true);
+          setHostState(null);
+          hostStateRef.current = null;
+          setHostStatus('online');
+          setViewState(created.state);
+          setScreen('game');
+          sound.playClick();
+          startServerPolling(created.code);
+          return;
+        } catch (err) {
+          setConnecting(false);
+          setErrorMsg(err instanceof Error ? err.message : 'Could not create online room.');
+          return;
+        }
+      }
+      setConnecting(false);
+    }
 
     const initial = createInitialState(
       { id: myPlayerIdRef.current, name: cleanName, avatarId },
@@ -267,7 +346,7 @@ export default function App() {
     }
   };
 
-  const handleJoinRoom = (e: React.FormEvent) => {
+  const handleJoinRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     const code = joinCode.trim().toUpperCase();
     const cleanName = playerName.trim() || 'Guest';
@@ -279,6 +358,36 @@ export default function App() {
     setErrorMsg(null);
     setConnecting(true);
     teardownNetwork();
+
+    // Prefer HTTPS Vercel Serverless API (/api/room) whenever Upstash Redis is configured!
+    const useServer = await checkServerRoomBackend();
+    if (useServer) {
+      try {
+        const joinedState = await apiRoomAction({
+          action: 'JOIN',
+          code,
+          playerId: myPlayerIdRef.current,
+          name: cleanName,
+          avatarId,
+        });
+        serverModeRef.current = true;
+        serverRoomCodeRef.current = code;
+        const me = joinedState.players.find((p) => p.id === myPlayerIdRef.current);
+        setIsHost(Boolean(me?.isHost));
+        setHostState(null);
+        hostStateRef.current = null;
+        setViewState(joinedState);
+        setConnecting(false);
+        setScreen('game');
+        sound.playClick();
+        startServerPolling(code);
+        return;
+      } catch (err) {
+        setConnecting(false);
+        setErrorMsg(err instanceof Error ? err.message : `Could not join room "${code}".`);
+        return;
+      }
+    }
 
     const client = new ClientNetwork(code, {
       playerId: myPlayerIdRef.current,
@@ -307,6 +416,13 @@ export default function App() {
   };
 
   const handleLeaveGame = () => {
+    if (serverModeRef.current && serverRoomCodeRef.current) {
+      apiRoomAction({
+        action: 'LEAVE',
+        code: serverRoomCodeRef.current,
+        playerId: myPlayerIdRef.current,
+      }).catch(() => {});
+    }
     teardownNetwork();
     setHostState(null);
     setViewState(null);
@@ -319,16 +435,24 @@ export default function App() {
     }
   };
 
-  // --- Gameplay Action Dispatchers (Host runs directly, Guest forwards via PeerJS) ---
+  // --- Gameplay Action Dispatchers (Server API / Host direct / PeerJS Guest) ---
 
   const onUpdateSettings = (patch: Partial<RoomSettings>) => {
     if (!isHost) return;
+    if (serverModeRef.current) {
+      sendServerAction({ action: 'UPDATE_SETTINGS', settings: patch });
+      return;
+    }
     commitHostState((prev) => updateSettings(prev, patch));
   };
 
   const onAddBot = () => {
     if (!isHost) return;
     sound.playClick();
+    if (serverModeRef.current) {
+      sendServerAction({ action: 'ADD_BOT' });
+      return;
+    }
     commitHostState((prev) => addBot(prev));
   };
 
@@ -347,24 +471,38 @@ export default function App() {
 
   const onRemovePlayer = (playerId: string) => {
     if (!isHost) return;
+    if (serverModeRef.current) {
+      sendServerAction({ action: 'REMOVE_PLAYER', targetId: playerId });
+      return;
+    }
     commitHostState((prev) => removePlayer(prev, playerId));
   };
 
   const onStartGame = () => {
     if (!isHost) return;
     sound.playCardFlip();
+    if (serverModeRef.current) {
+      sendServerAction({ action: 'START_GAME' });
+      return;
+    }
     commitHostState((prev) => startNewRound(prev));
   };
 
   const onResetMatch = () => {
     if (!isHost) return;
     sound.playClick();
+    if (serverModeRef.current) {
+      sendServerAction({ action: 'RESET_MATCH' });
+      return;
+    }
     commitHostState((prev) => resetMatch(prev));
   };
 
   const onPickCard = (cardIndex: number, actorPlayerId?: string) => {
     const pid = actorPlayerId || myPlayerIdRef.current;
-    if (isHost) {
+    if (serverModeRef.current) {
+      sendServerAction({ action: 'PICK_CARD', playerId: pid, cardIndex });
+    } else if (isHost) {
       commitHostState((prev) => pickCard(prev, pid, cardIndex));
     } else {
       clientNetRef.current?.send({ type: 'PICK_CARD', playerId: pid, cardIndex });
@@ -373,7 +511,9 @@ export default function App() {
 
   const onRajaCall = (actorPlayerId?: string) => {
     const pid = actorPlayerId || myPlayerIdRef.current;
-    if (isHost) {
+    if (serverModeRef.current) {
+      sendServerAction({ action: 'RAJA_CALL', playerId: pid });
+    } else if (isHost) {
       commitHostState((prev) => rajaCallGuesser(prev, pid));
     } else {
       clientNetRef.current?.send({ type: 'RAJA_CALL', playerId: pid });
@@ -382,7 +522,9 @@ export default function App() {
 
   const onDoctorShield = (targetId: string | null, actorPlayerId?: string) => {
     const pid = actorPlayerId || myPlayerIdRef.current;
-    if (isHost) {
+    if (serverModeRef.current) {
+      sendServerAction({ action: 'POWER_DOCTOR_SHIELD', playerId: pid, targetId });
+    } else if (isHost) {
       commitHostState((prev) => applyDoctorShield(prev, pid, targetId));
     } else {
       clientNetRef.current?.send({ type: 'POWER_DOCTOR_SHIELD', playerId: pid, targetId });
@@ -391,7 +533,9 @@ export default function App() {
 
   const onPostmanPeek = (targetId: string | null, actorPlayerId?: string) => {
     const pid = actorPlayerId || myPlayerIdRef.current;
-    if (isHost) {
+    if (serverModeRef.current) {
+      sendServerAction({ action: 'POWER_POSTMAN_PEEK', playerId: pid, targetId });
+    } else if (isHost) {
       commitHostState((prev) => applyPostmanPeek(prev, pid, targetId));
     } else {
       clientNetRef.current?.send({ type: 'POWER_POSTMAN_PEEK', playerId: pid, targetId });
@@ -400,7 +544,9 @@ export default function App() {
 
   const onAccuse = (targetId: string, actorPlayerId?: string) => {
     const pid = actorPlayerId || myPlayerIdRef.current;
-    if (isHost) {
+    if (serverModeRef.current) {
+      sendServerAction({ action: 'ACCUSE_PLAYER', playerId: pid, targetId });
+    } else if (isHost) {
       commitHostState((prev) => accusePlayer(prev, pid, targetId));
     } else {
       clientNetRef.current?.send({ type: 'ACCUSE_PLAYER', playerId: pid, targetId });
@@ -409,7 +555,9 @@ export default function App() {
 
   const onEscapeGuess = (targetId: string, actorPlayerId?: string) => {
     const pid = actorPlayerId || myPlayerIdRef.current;
-    if (isHost) {
+    if (serverModeRef.current) {
+      sendServerAction({ action: 'ESCAPE_GUESS', playerId: pid, targetId });
+    } else if (isHost) {
       commitHostState((prev) => submitEscapeGuess(prev, pid, targetId));
     } else {
       clientNetRef.current?.send({ type: 'ESCAPE_GUESS', playerId: pid, targetId });
@@ -418,7 +566,9 @@ export default function App() {
 
   const onSendChat = (text: string, isEmoji = false) => {
     sound.playChat();
-    if (isHost) {
+    if (serverModeRef.current) {
+      sendServerAction({ action: 'CHAT', playerId: myPlayerIdRef.current, text, isEmoji });
+    } else if (isHost) {
       commitHostState((prev) => addChatMessage(prev, myPlayerIdRef.current, text, isEmoji));
     } else {
       clientNetRef.current?.send({ type: 'CHAT', playerId: myPlayerIdRef.current, text, isEmoji });
